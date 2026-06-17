@@ -176,7 +176,12 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
                 release: TimecentsToSeconds(Additive(GeneratorType.ReleaseVolEnv, -12000)),
                 useFilter: GetGeneratorValue(instGenerators, GeneratorType.InitialFilterFc) != null
                            || GetGeneratorValue(presetGenerators, GeneratorType.InitialFilterFc) != null
-            ) { Sample = sample };
+            )
+            {
+                Sample = sample,
+                RootKeyOverride = Inst(GeneratorType.OverridingRootKey, -1), // instrument-only
+                TuneCents = Additive(GeneratorType.CoarseTune, 0) * 100 + Additive(GeneratorType.FineTune, 0)
+            };
 
             var instKey = GetRangeValue(instGenerators, GeneratorType.KeyRange);
             var presetKey = GetRangeValue(presetGenerators, GeneratorType.KeyRange);

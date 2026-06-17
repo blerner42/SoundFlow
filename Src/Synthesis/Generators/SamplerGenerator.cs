@@ -11,6 +11,7 @@ internal sealed class SamplerGenerator : IGenerator
 {
     private readonly float[] _sampleData;
     private readonly int _rootNoteNumber;
+    private readonly double _tuneFactor;
     private readonly bool _isLooping;
     private readonly int _loopStart;
     private readonly int _loopEnd;
@@ -25,10 +26,12 @@ internal sealed class SamplerGenerator : IGenerator
     /// <param name="isLooping">Whether the sample should loop.</param>
     /// <param name="loopStart">The first sample of the loop region (SF2 StartLoop).</param>
     /// <param name="loopEnd">One past the last sample of the loop region (SF2 EndLoop).</param>
-    public SamplerGenerator(float[] sampleData, int rootNoteNumber, bool isLooping, int loopStart, int loopEnd)
+    /// <param name="tuneCents">Additional pitch offset in cents (zone tuning + sample pitch correction).</param>
+    public SamplerGenerator(float[] sampleData, int rootNoteNumber, bool isLooping, int loopStart, int loopEnd, int tuneCents = 0)
     {
         _sampleData = sampleData;
         _rootNoteNumber = rootNoteNumber;
+        _tuneFactor = Math.Pow(2.0, tuneCents / 1200.0);
         _readPosition = 0;
 
         // Only loop when the region is valid and lies within the sample. This guards against
@@ -43,7 +46,7 @@ internal sealed class SamplerGenerator : IGenerator
     public int Generate(Span<float> buffer, VoiceContext context)
     {
         var rootFrequency = 440.0 * Math.Pow(2.0, (_rootNoteNumber - 69.0) / 12.0);
-        var playbackRate = context.Frequency / rootFrequency;
+        var playbackRate = context.Frequency / rootFrequency * _tuneFactor;
 
         for (var i = 0; i < buffer.Length; i++)
         {

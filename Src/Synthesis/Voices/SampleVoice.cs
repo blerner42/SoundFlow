@@ -14,10 +14,13 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
     private readonly AdsrGenerator _ampEnvelope = new(definition.Format, definition.AttackTime, definition.DecayTime, definition.SustainLevel, definition.ReleaseTime);
     private readonly SamplerGenerator _sampler = new(
         definition.Sample!.Data,
-        definition.Sample.RootKey,
+        // SF2 OverridingRootKey replaces the sample's own root key when present.
+        rootNoteNumber: definition.RootKeyOverride >= 0 ? definition.RootKeyOverride : definition.Sample.RootKey,
         isLooping: definition.Sample.StartLoop < definition.Sample.EndLoop,
         loopStart: (int)definition.Sample.StartLoop,
-        loopEnd: (int)definition.Sample.EndLoop
+        loopEnd: (int)definition.Sample.EndLoop,
+        // Zone tuning plus the sample's own pitch correction (both in cents).
+        tuneCents: definition.TuneCents + definition.Sample.Correction
     );
 
     // Per-note expression state for MPE

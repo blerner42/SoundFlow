@@ -28,6 +28,11 @@ public class VoiceDefinition
     // Sample-based parameters
     internal SampleData? Sample;
 
+    // Effective root key for the sample (SF2 OverridingRootKey; -1 means use Sample.RootKey),
+    // and additional tuning in cents (zone CoarseTune*100 + FineTune) applied to playback pitch.
+    internal int RootKeyOverride = -1;
+    internal int TuneCents;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="VoiceDefinition"/> class.
     /// </summary>
