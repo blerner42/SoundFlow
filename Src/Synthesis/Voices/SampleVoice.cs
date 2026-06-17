@@ -15,7 +15,9 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
     private readonly SamplerGenerator _sampler = new(
         definition.Sample!.Data,
         definition.Sample.RootKey,
-        isLooping: definition.Sample.StartLoop < definition.Sample.EndLoop
+        isLooping: definition.Sample.StartLoop < definition.Sample.EndLoop,
+        loopStart: (int)definition.Sample.StartLoop,
+        loopEnd: (int)definition.Sample.EndLoop
     );
 
     // Per-note expression state for MPE
