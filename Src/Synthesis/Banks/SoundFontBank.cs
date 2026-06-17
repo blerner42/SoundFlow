@@ -152,28 +152,32 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
             List<GeneratorRecord> instGenerators, List<GeneratorRecord> presetGenerators,
             SampleData sample, AudioFormat format)
         {
-            // For most generators the instrument zone gives an absolute value and the preset zone
-            // (if present) overrides; we approximate that with "last wins" over the combined list.
-            var generators = instGenerators.Concat(presetGenerators).ToList();
+            // SF2 generator layering:
+            //  - The instrument zone supplies the ABSOLUTE value (or the SF2 default if absent).
+            //  - The preset zone supplies an ADDITIVE offset (0 if absent) for value generators.
+            //  - A few generators are instrument-only; any preset value for them is ignored.
+            //  - Key/velocity ranges are CONSTRAINTS, so the effective range is the intersection.
+            int Inst(GeneratorType type, short def) => GetGeneratorValue(instGenerators, type) ?? def;
+            int PresetOffset(GeneratorType type) => GetGeneratorValue(presetGenerators, type) ?? 0;
+            int Additive(GeneratorType type, short def) => Inst(type, def) + PresetOffset(type);
 
-            // SF2 sustain is in centibels (cb) of attenuation. 0cb = 0dB attenuation (full volume). 1000cb = 100dB attenuation (silence).
-            var sustainCb = GenValue(GeneratorType.SustainVolEnv);
-            var sustainLinear = MathF.Pow(10, -sustainCb / 200.0f); // cb to dB, then dB to linear
+            // Volume envelope. Attack/Decay/Release are timecents (SF2 default -12000 ≈ 1 ms).
+            // SustainVolEnv is centibels of attenuation (default 0 = full level): 1000cb = 100dB ≈ silence.
+            var sustainCb = Additive(GeneratorType.SustainVolEnv, 0);
+            var sustainLinear = MathF.Pow(10, -sustainCb / 200.0f);
 
             var voiceDef = new VoiceDefinition(format,
                 oscType: Oscillator.WaveformType.Sine, // It's just a Placeholder, as this voice will use a sampler
                 unison: 1,
                 detune: 0,
-                attack: TimecentsToSeconds(GenValue(GeneratorType.AttackVolEnv)),
-                decay: TimecentsToSeconds(GenValue(GeneratorType.DecayVolEnv)),
+                attack: TimecentsToSeconds(Additive(GeneratorType.AttackVolEnv, -12000)),
+                decay: TimecentsToSeconds(Additive(GeneratorType.DecayVolEnv, -12000)),
                 sustain: sustainLinear,
-                release: TimecentsToSeconds(GenValue(GeneratorType.ReleaseVolEnv)),
-                useFilter: GenValue(GeneratorType.InitialFilterFc, -1) != -1
+                release: TimecentsToSeconds(Additive(GeneratorType.ReleaseVolEnv, -12000)),
+                useFilter: GetGeneratorValue(instGenerators, GeneratorType.InitialFilterFc) != null
+                           || GetGeneratorValue(presetGenerators, GeneratorType.InitialFilterFc) != null
             ) { Sample = sample };
 
-            // Key/velocity ranges are NOT overrides: the preset zone's range constrains the
-            // instrument zone's range. The effective range is their intersection, so each sample
-            // keeps its own narrow key span instead of inheriting the preset zone's wide span.
             var instKey = GetRangeValue(instGenerators, GeneratorType.KeyRange);
             var presetKey = GetRangeValue(presetGenerators, GeneratorType.KeyRange);
             var instVel = GetRangeValue(instGenerators, GeneratorType.VelRange);
@@ -185,17 +189,14 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
                 MaxKey = Math.Min(instKey.Hi, presetKey.Hi),
                 MinVelocity = Math.Max(instVel.Lo, presetVel.Lo),
                 MaxVelocity = Math.Min(instVel.Hi, presetVel.Hi),
-                InitialAttenuation = GenValue(GeneratorType.InitialAttenuation) / 10.0f, // 0.1 dB units
-                Pan = GenValue(GeneratorType.Pan) * 0.1f / 50.0f, // tenths of a percent -> -1 to 1 range
-                RootKeyOverride = GenValue(GeneratorType.OverridingRootKey, -1),
-                Tune = GenValue(GeneratorType.CoarseTune) * 100 + GenValue(GeneratorType.FineTune),
-                LoopMode = GenValue(GeneratorType.SampleModes)
+                InitialAttenuation = Additive(GeneratorType.InitialAttenuation, 0) / 10.0f, // 0.1 dB units
+                Pan = Additive(GeneratorType.Pan, 0) * 0.1f / 50.0f, // tenths of a percent -> -1 to 1 range
+                RootKeyOverride = Inst(GeneratorType.OverridingRootKey, -1), // instrument-only
+                Tune = Additive(GeneratorType.CoarseTune, 0) * 100 + Additive(GeneratorType.FineTune, 0),
+                LoopMode = Inst(GeneratorType.SampleModes, 0) // instrument-only
             };
 
             return (voiceDef, mapping);
-
-            // Helper to get a generator value or default
-            short GenValue(GeneratorType type, short def = 0) => GetGeneratorValue(generators, type) ?? def;
 
             // Timecents are converted to seconds: time = 2^(timecents/1200)
             float TimecentsToSeconds(int timecents) => MathF.Pow(2.0f, timecents / 1200.0f);
