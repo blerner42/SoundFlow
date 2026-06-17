@@ -129,11 +129,9 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
                     var sampleId = GetGeneratorValue(combinedInstGenerators, GeneratorType.SampleID);
                     if (sampleId == null || sampleId.Value >= sampleProvider.Samples.Count) continue;
 
-                    // Combine all generators: instrument zone -> preset zone
-                    var allGenerators = combinedInstGenerators.Concat(combinedPresetGenerators).ToList();
-
                     var (voiceDef, mapping) =
-                        CreateMappingFromGenerators(allGenerators, sampleProvider.Samples[sampleId.Value], format);
+                        CreateMappingFromGenerators(combinedInstGenerators, combinedPresetGenerators,
+                            sampleProvider.Samples[sampleId.Value], format);
                     if (voiceDef != null && mapping != null)
                     {
                         mappings.Add(mapping);
@@ -150,9 +148,14 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
         }
     }
 
-    private static (VoiceDefinition?, VoiceMapping?) CreateMappingFromGenerators(List<GeneratorRecord> generators,
+    private static (VoiceDefinition?, VoiceMapping?) CreateMappingFromGenerators(
+            List<GeneratorRecord> instGenerators, List<GeneratorRecord> presetGenerators,
             SampleData sample, AudioFormat format)
         {
+            // For most generators the instrument zone gives an absolute value and the preset zone
+            // (if present) overrides; we approximate that with "last wins" over the combined list.
+            var generators = instGenerators.Concat(presetGenerators).ToList();
+
             // SF2 sustain is in centibels (cb) of attenuation. 0cb = 0dB attenuation (full volume). 1000cb = 100dB attenuation (silence).
             var sustainCb = GenValue(GeneratorType.SustainVolEnv);
             var sustainLinear = MathF.Pow(10, -sustainCb / 200.0f); // cb to dB, then dB to linear
@@ -168,15 +171,20 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
                 useFilter: GenValue(GeneratorType.InitialFilterFc, -1) != -1
             ) { Sample = sample };
 
-            var keyRange = GetRangeValue(generators, GeneratorType.KeyRange);
-            var velRange = GetRangeValue(generators, GeneratorType.VelRange);
+            // Key/velocity ranges are NOT overrides: the preset zone's range constrains the
+            // instrument zone's range. The effective range is their intersection, so each sample
+            // keeps its own narrow key span instead of inheriting the preset zone's wide span.
+            var instKey = GetRangeValue(instGenerators, GeneratorType.KeyRange);
+            var presetKey = GetRangeValue(presetGenerators, GeneratorType.KeyRange);
+            var instVel = GetRangeValue(instGenerators, GeneratorType.VelRange);
+            var presetVel = GetRangeValue(presetGenerators, GeneratorType.VelRange);
 
             var mapping = new VoiceMapping(voiceDef)
             {
-                MinKey = keyRange.Lo,
-                MaxKey = keyRange.Hi,
-                MinVelocity = velRange.Lo,
-                MaxVelocity = velRange.Hi,
+                MinKey = Math.Max(instKey.Lo, presetKey.Lo),
+                MaxKey = Math.Min(instKey.Hi, presetKey.Hi),
+                MinVelocity = Math.Max(instVel.Lo, presetVel.Lo),
+                MaxVelocity = Math.Min(instVel.Hi, presetVel.Hi),
                 InitialAttenuation = GenValue(GeneratorType.InitialAttenuation) / 10.0f, // 0.1 dB units
                 Pan = GenValue(GeneratorType.Pan) * 0.1f / 50.0f, // tenths of a percent -> -1 to 1 range
                 RootKeyOverride = GenValue(GeneratorType.OverridingRootKey, -1),
