@@ -68,9 +68,15 @@ public sealed class MidiDataProvider
             }
         }
 
-        // Sort the merged events by their absolute time
-        mergedEvents.Sort((a, b) => a.AbsoluteTimeTicks.CompareTo(b.AbsoluteTimeTicks));
-        Events = mergedEvents.AsReadOnly();
+        // Stable order by absolute time, with note-offs (and note-on/velocity-0) before note-ons
+        // at the same tick. This preserves the file's intended OFF->ON ordering for re-articulated
+        // notes; an unstable sort would scramble it, causing a re-struck note to be released
+        // immediately (MidiChannel.NoteOff releases all matching voices) and play silently.
+        Events = mergedEvents
+            .OrderBy(e => e.AbsoluteTimeTicks)
+            .ThenBy(e => NoteOffOrder(e.Event))
+            .ToList()
+            .AsReadOnly();
 
         // Build the tempo map for time conversion
         BuildTempoMap();
@@ -105,6 +111,20 @@ public sealed class MidiDataProvider
         BuildTempoMap();
         LengthTicks = sequence.Events.Count > 0 ? sequence.Events.Max(e => e.DeltaTimeTicks) : 0;
         Duration = GetTimeSpanForTick(LengthTicks);
+    }
+
+    // Ordering key for same-tick events: note-offs (and note-on with velocity 0) sort before
+    // note-ons so a note that ends exactly when it (or the channel) is re-struck is released
+    // before the new voice starts.
+    private static int NoteOffOrder(MidiEvent e)
+    {
+        if (e is ChannelEvent c)
+        {
+            var command = c.Message.StatusByte & 0xF0;
+            if (command == 0x80 || (command == 0x90 && c.Message.Data2 == 0))
+                return 0;
+        }
+        return 1;
     }
 
     /// <summary>

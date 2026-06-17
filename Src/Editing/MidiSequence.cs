@@ -282,9 +282,27 @@ public class MidiSequence
             events.AddRange(points.Values.Select(point => new ChannelEvent(point.Tick, new MidiMessage((int)MidiCommand.ControlChange, (byte)ccNumber, (byte)point.Value))));
         }
         
-        events.Sort((a, b) => a.DeltaTimeTicks.CompareTo(b.DeltaTimeTicks));
-        _eventCache = events.AsReadOnly();
+        // Stable order by tick, with note-offs (and note-on/velocity-0) before note-ons at the
+        // same tick, so a note ending exactly when another of the same pitch begins is released
+        // before the new voice starts (an unstable sort would let the new note be killed).
+        _eventCache = events
+            .OrderBy(e => e.DeltaTimeTicks)
+            .ThenBy(NoteOffOrder)
+            .ToList()
+            .AsReadOnly();
         _isDirty = false;
+    }
+
+    // See MidiDataProvider.NoteOffOrder: note-offs sort before note-ons at the same tick.
+    private static int NoteOffOrder(MidiEvent e)
+    {
+        if (e is ChannelEvent c)
+        {
+            var command = c.Message.StatusByte & 0xF0;
+            if (command == 0x80 || (command == 0x90 && c.Message.Data2 == 0))
+                return 0;
+        }
+        return 1;
     }
     
     /// <summary>
