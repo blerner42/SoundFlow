@@ -234,6 +234,19 @@ internal sealed class MidiChannel
                 _damperPedalOn = pedalIsOn;
                 break;
                 
+            case 120: // All Sound Off
+                // Kill every voice immediately (a ~1ms fade), without respecting release. This
+                // silences even looping voices (e.g. percussion) that a release would let ring on.
+                // Channel state (program, bank, volume, pan) is intentionally left untouched.
+                lock (_voiceLock)
+                {
+                    foreach (var voice in _activeVoices)
+                    {
+                        voice.Kill();
+                    }
+                }
+                break;
+
             case 123: // All Notes Off
                 lock (_voiceLock)
                 {
