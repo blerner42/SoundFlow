@@ -180,7 +180,19 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
             {
                 Sample = sample,
                 RootKeyOverride = Inst(GeneratorType.OverridingRootKey, -1), // instrument-only
-                TuneCents = Additive(GeneratorType.CoarseTune, 0) * 100 + Additive(GeneratorType.FineTune, 0)
+                TuneCents = Additive(GeneratorType.CoarseTune, 0) * 100 + Additive(GeneratorType.FineTune, 0),
+
+                // Low-pass filter. InitialFilterFc is absolute cents (default 13500 ≈ open); InitialFilterQ
+                // is centibels of resonance, mapped to a biquad Q factor. The mod envelope (ModEnvToFilterFc
+                // cents over its own ADSR) dynamically opens the cutoff during a note.
+                FilterCutoffCents = Additive(GeneratorType.InitialFilterFc, 13500),
+                FilterQ = QFromCentibels(Additive(GeneratorType.InitialFilterQ, 0)),
+                ModEnvToFilterCents = Additive(GeneratorType.ModEnvToFilterFc, 0),
+                ModEnvAttack = TimecentsToSeconds(Additive(GeneratorType.AttackModEnv, -12000)),
+                ModEnvDecay = TimecentsToSeconds(Additive(GeneratorType.DecayModEnv, -12000)),
+                // SustainModEnv is a decrease from the peak in 0.1% units (0 -> stays at full level).
+                ModEnvSustain = Math.Clamp(1f - Additive(GeneratorType.SustainModEnv, 0) / 1000f, 0f, 1f),
+                ModEnvRelease = TimecentsToSeconds(Additive(GeneratorType.ReleaseModEnv, -12000))
             };
 
             var instKey = GetRangeValue(instGenerators, GeneratorType.KeyRange);
@@ -205,6 +217,10 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
 
             // Timecents are converted to seconds: time = 2^(timecents/1200)
             float TimecentsToSeconds(int timecents) => MathF.Pow(2.0f, timecents / 1200.0f);
+
+            // SF2 InitialFilterQ is centibels of resonance peak; convert to a biquad Q factor. The 3.01dB
+            // offset makes the default (0) yield 0.707 (Butterworth, no resonant peak), per FluidSynth.
+            float QFromCentibels(int centibels) => MathF.Pow(10f, (centibels / 10f - 3.01f) / 20f);
         }
 
         private static List<GeneratorRecord> GetZoneGenerators(int bagIndex, BagChunk bags, GeneratorChunk generators)

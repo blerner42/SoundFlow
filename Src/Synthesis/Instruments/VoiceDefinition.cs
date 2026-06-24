@@ -33,6 +33,21 @@ public class VoiceDefinition
     internal int RootKeyOverride = -1;
     internal int TuneCents;
 
+    // SF2 low-pass filter, applied only when UseFilter is set. Cutoff is in absolute cents
+    // (Hz = 8.176 * 2^(cents/1200); 13500 ≈ 20 kHz ≈ effectively open). FilterQ is the biquad
+    // quality factor (0.707 = Butterworth / no resonance).
+    internal float FilterCutoffCents = 13500f;
+    internal float FilterQ = 0.707f;
+
+    // Filter (modulation) envelope: its peak influence on the cutoff in cents (SF2 ModEnvToFilterFc)
+    // plus the mod-envelope ADSR (times in seconds, sustain as a 0..1 level). Only used when
+    // ModEnvToFilterCents != 0; otherwise the filter cutoff is static.
+    internal int ModEnvToFilterCents;
+    internal float ModEnvAttack;
+    internal float ModEnvDecay;
+    internal float ModEnvSustain = 1f;
+    internal float ModEnvRelease;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="VoiceDefinition"/> class.
     /// </summary>

@@ -1,5 +1,8 @@
 ﻿using System.Buffers;
+using SoundFlow.Enums;
 using SoundFlow.Midi.Structs;
+using SoundFlow.Modifiers;
+using SoundFlow.Structs;
 using SoundFlow.Synthesis.Generators;
 using SoundFlow.Synthesis.Instruments;
 using SoundFlow.Synthesis.Interfaces;
@@ -23,8 +26,30 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
         tuneCents: definition.TuneCents + definition.Sample.Correction
     );
 
+    // SF2 low-pass filter (only when the instrument specifies one). The optional filter envelope
+    // sweeps the cutoff by ModEnvToFilterCents over its own ADSR; without it the cutoff is static.
+    private readonly Filter? _filter = BuildFilter(definition);
+    private readonly AdsrGenerator? _filterEnvelope =
+        definition is { UseFilter: true, ModEnvToFilterCents: not 0 }
+            ? new AdsrGenerator(definition.Format, definition.ModEnvAttack, definition.ModEnvDecay,
+                definition.ModEnvSustain, definition.ModEnvRelease)
+            : null;
+
     // Per-note expression state for MPE
     private float _perNotePitchBend;
+
+    private static Filter? BuildFilter(VoiceDefinition definition)
+    {
+        if (!definition.UseFilter) return null;
+        return new Filter(new AudioFormat { SampleRate = definition.Format.SampleRate, Channels = 1 })
+        {
+            Type = FilterType.LowPass,
+            Resonance = definition.FilterQ,
+        };
+    }
+
+    // SF2 absolute cents -> Hz (8.176 Hz is the reference for 0 cents).
+    private static float CentsToHz(float cents) => 8.176f * MathF.Pow(2.0f, cents / 1200.0f);
 
     public int NoteNumber => context.NoteNumber;
     public int Velocity => context.Velocity;
@@ -45,6 +70,7 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
 
         float[]? monoBuffer = null;
         float[]? ampEnvBuffer = null;
+        float[]? filterEnvBuffer = null;
         try
         {
             monoBuffer = ArrayPool<float>.Shared.Rent(frameCount);
@@ -60,9 +86,35 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
             _sampler.Generate(mono, renderContext);
             _ampEnvelope.Generate(ampEnv, renderContext);
 
+            Span<float> filterEnv = default;
+            if (_filter != null)
+            {
+                if (_filterEnvelope != null)
+                {
+                    filterEnvBuffer = ArrayPool<float>.Shared.Rent(frameCount);
+                    filterEnv = filterEnvBuffer.AsSpan(0, frameCount);
+                    _filterEnvelope.Generate(filterEnv, renderContext);
+                }
+                else
+                {
+                    // Static cutoff: set once (avoids recomputing biquad coefficients every frame).
+                    _filter.CutoffFrequency = Math.Clamp(CentsToHz(definition.FilterCutoffCents), 20f, 20000f);
+                }
+            }
+
             for (var j = 0; j < frameCount; j++)
             {
-                var sample = mono[j] * ampEnv[j];
+                var sample = mono[j];
+                if (_filter != null)
+                {
+                    if (_filterEnvelope != null)
+                        _filter.CutoffFrequency = Math.Clamp(
+                            CentsToHz(definition.FilterCutoffCents + definition.ModEnvToFilterCents * filterEnv[j]),
+                            20f, 20000f);
+                    sample = _filter.ProcessSample(sample, 0);
+                }
+
+                sample *= ampEnv[j];
                 var baseIndex = j * channels;
                 for (var c = 0; c < channels; c++)
                     buffer[baseIndex + c] = sample;
@@ -72,17 +124,20 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
         {
             if (monoBuffer != null) ArrayPool<float>.Shared.Return(monoBuffer);
             if (ampEnvBuffer != null) ArrayPool<float>.Shared.Return(ampEnvBuffer);
+            if (filterEnvBuffer != null) ArrayPool<float>.Shared.Return(filterEnvBuffer);
         }
     }
 
     public void NoteOff()
     {
         _ampEnvelope.NoteOff();
+        _filterEnvelope?.NoteOff();
     }
 
     public void Kill()
     {
         _ampEnvelope.Kill();
+        _filterEnvelope?.Kill();
     }
 
     public void ProcessMidiControl(MidiMessage message, float channelPitchBend)
