@@ -34,27 +34,43 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
 
     public void Render(Span<float> buffer)
     {
+        // The output buffer is interleaved by channel ([L0,R0,L1,R1,...]); the device plays one
+        // FRAME (channels slots) per sample period. So we must advance the sample once per frame and
+        // copy that value to every channel. Stepping the sampler once per interleaved slot (the old
+        // behavior) advanced it `channels` times per frame, playing every sample an octave high on
+        // stereo output. Per-frame amp envelope + mono render keeps pitch correct; the channel-level
+        // pan in MidiChannel.Render then balances the (currently identical) L/R values.
+        var channels = Math.Max(1, definition.Format.Channels);
+        var frameCount = buffer.Length / channels;
+
+        float[]? monoBuffer = null;
         float[]? ampEnvBuffer = null;
         try
         {
-            ampEnvBuffer = ArrayPool<float>.Shared.Rent(buffer.Length);
-            var ampEnvSpan = ampEnvBuffer.AsSpan(0, buffer.Length);
+            monoBuffer = ArrayPool<float>.Shared.Rent(frameCount);
+            ampEnvBuffer = ArrayPool<float>.Shared.Rent(frameCount);
+            var mono = monoBuffer.AsSpan(0, frameCount);
+            var ampEnv = ampEnvBuffer.AsSpan(0, frameCount);
 
             // Apply pitch bend before generating samples
             var totalPitchBend = _perNotePitchBend + context.ChannelPitchBend;
             var frequencyMultiplier = MathF.Pow(2.0f, totalPitchBend / 12.0f);
             var renderContext = context with { Frequency = context.BaseFrequency * frequencyMultiplier };
 
-            _sampler.Generate(buffer, renderContext);
-            _ampEnvelope.Generate(ampEnvSpan, renderContext);
+            _sampler.Generate(mono, renderContext);
+            _ampEnvelope.Generate(ampEnv, renderContext);
 
-            for (var i = 0; i < buffer.Length; i++)
+            for (var j = 0; j < frameCount; j++)
             {
-                buffer[i] *= ampEnvSpan[i];
+                var sample = mono[j] * ampEnv[j];
+                var baseIndex = j * channels;
+                for (var c = 0; c < channels; c++)
+                    buffer[baseIndex + c] = sample;
             }
         }
         finally
         {
+            if (monoBuffer != null) ArrayPool<float>.Shared.Return(monoBuffer);
             if (ampEnvBuffer != null) ArrayPool<float>.Shared.Return(ampEnvBuffer);
         }
     }
