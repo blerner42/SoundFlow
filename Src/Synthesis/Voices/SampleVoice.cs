@@ -35,6 +35,12 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
                 definition.ModEnvSustain, definition.ModEnvRelease)
             : null;
 
+    // SF2 8.4.1 default modulator: MIDI note-on velocity -> initial attenuation, through the concave
+    // negative-unipolar curve (SF2 8.2.4), 960 cB (96 dB) full range, summed onto the initial-attenuation
+    // generator. The curve is constant for the note's lifetime, so it is folded into one linear gain
+    // applied alongside the amp envelope. See ComputeGain.
+    private readonly float _gain = ComputeGain(definition.InitialAttenuationDb, context.Velocity);
+
     // Per-note expression state for MPE
     private float _perNotePitchBend;
 
@@ -50,6 +56,19 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
 
     // SF2 absolute cents -> Hz (8.176 Hz is the reference for 0 cents).
     private static float CentsToHz(float cents) => 8.176f * MathF.Pow(2.0f, cents / 1200.0f);
+
+    // The per-note constant linear gain from the SF2 initial attenuation: the static generator value
+    // (dB) plus the default velocity->attenuation modulator (SF2 8.4.1). The modulator's concave
+    // negative-unipolar curve (SF2 8.2.4) is atten_cB = 960 * (-20/96) * log10(velocity^2 / 127^2),
+    // i.e. atten_dB = 40 * log10(127 / velocity) for velocity 1..127, clamped to the modulator's 96 dB
+    // range (so velocity 127 -> 0 dB, full level; lower velocities are progressively attenuated). Over
+    // that range this is exactly a gain of (velocity/127)^2. gain = 10^(-(initialAtten + velAtten)/20).
+    private static float ComputeGain(float initialAttenuationDb, int velocity)
+    {
+        var v = Math.Clamp(velocity, 1, 127);
+        var velocityAttenuationDb = Math.Clamp(40f * MathF.Log10(127f / v), 0f, 96f);
+        return MathF.Pow(10f, -(initialAttenuationDb + velocityAttenuationDb) / 20f);
+    }
 
     public int NoteNumber => context.NoteNumber;
     public int Velocity => context.Velocity;
@@ -114,7 +133,7 @@ internal sealed class SampleVoice(VoiceDefinition definition, VoiceContext conte
                     sample = _filter.ProcessSample(sample, 0);
                 }
 
-                sample *= ampEnv[j];
+                sample *= ampEnv[j] * _gain;
                 var baseIndex = j * channels;
                 for (var c = 0; c < channels; c++)
                     buffer[baseIndex + c] = sample;

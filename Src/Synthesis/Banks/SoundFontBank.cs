@@ -182,6 +182,10 @@ public sealed class SoundFontBank : IInstrumentBank, IDisposable
                 RootKeyOverride = Inst(GeneratorType.OverridingRootKey, -1), // instrument-only
                 TuneCents = Additive(GeneratorType.CoarseTune, 0) * 100 + Additive(GeneratorType.FineTune, 0),
 
+                // SF2 InitialAttenuation generator (0.1 dB / centibel units -> dB). Carried into the voice
+                // so the default velocity->attenuation modulator (8.4.1) has its base value to add to.
+                InitialAttenuationDb = Additive(GeneratorType.InitialAttenuation, 0) / 10.0f,
+
                 // Low-pass filter. InitialFilterFc is absolute cents (default 13500 ≈ open); InitialFilterQ
                 // is centibels of resonance, mapped to a biquad Q factor. The mod envelope (ModEnvToFilterFc
                 // cents over its own ADSR) dynamically opens the cutoff during a note.

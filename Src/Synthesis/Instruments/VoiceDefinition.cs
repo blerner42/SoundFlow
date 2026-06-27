@@ -33,6 +33,11 @@ public class VoiceDefinition
     internal int RootKeyOverride = -1;
     internal int TuneCents;
 
+    // SF2 initial attenuation generator value, in dB (the centibel generator amount / 10; default 0).
+    // The default velocity->attenuation modulator (SF2 8.4.1) is summed onto this to form the voice's
+    // constant gain. Previously the parsed value lived only on the (unused) VoiceMapping and was dropped.
+    internal float InitialAttenuationDb;
+
     // SF2 low-pass filter, applied only when UseFilter is set. Cutoff is in absolute cents
     // (Hz = 8.176 * 2^(cents/1200); 13500 ≈ 20 kHz ≈ effectively open). FilterQ is the biquad
     // quality factor (0.707 = Butterworth / no resonance).
